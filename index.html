@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Picking Website</title>
+    <title>Booger Picking Conditions Checker</title>
     <style>
         body {
             margin: 0;
@@ -32,7 +32,7 @@
             border: 2px solid #333;
             background-color: #90EE90;
             padding: 30px;
-            border-radius: 10px;
+            border-radius: 2px;
         }
         
         .widget h2 {
@@ -81,7 +81,7 @@
             background-color: white;
             padding: 15px;
             margin: 10px 0;
-            border-radius: 5px;
+            border-radius: 0;
             border: 1px solid #333;
         }
         
@@ -110,14 +110,16 @@
         }
     </style>
 </head>
+
 <body>
     <div class="container">
         <header>
-            <h1>Picking Website</h1>
+            <h1>Weather to pick</h1>
+            <h2>Booger picking conditions checker</h2>
         </header>
         
         <div class="widget">
-            <h2>Enter your location</h2>
+            <h2>Enter your location (City or Zip Code)</h2>
             <div class="input-group">
                 <input type="text" id="locationInput" placeholder="City or Zip Code">
                 <button onclick="getWeather()">Submit</button>
@@ -132,6 +134,10 @@
                 <div class="result-item">
                     <div class="result-label">Humidity:</div>
                     <div id="humidity"></div>
+                </div>
+                <div class="result-item" style="text-align: center;">
+                    <div class="result-label" style="text-align: center;">Booger Picking Conditions:</div>
+                    <div id="smiley" style="font-size: 2em; text-align: center;"></div>
                 </div>
             </div>
         </div>
@@ -154,6 +160,7 @@
             try {
                 // Step 1: Geocode the location to get coordinates
                 const coordinates = await geocodeLocation(location);
+                console.log(coordinates);
                 
                 // Step 2: Get the observation stations URL from NWS
                 const stationsUrl = await getForecastUrl(coordinates);
@@ -165,7 +172,33 @@
                 displayWeather(observationsData);
                 
             } catch (error) {
-                showError('Unable to fetch weather data. Please try again.');
+                // Provide specific error messages based on the error type
+                let errorMessage = 'Unable to fetch weather data. ';
+                
+                if (error.message.includes('Location not found')) {
+                    errorMessage = `${error.message}. Please try a different city name or zip code.`;
+                } else if (error.message.includes('outside supported area')) {
+                    errorMessage = `${error.message}. The location may be too remote, outside the coverage area, or the location is not in the United States.`;
+                } else if (error.message.includes('No observation stations found')) {
+                    errorMessage = `${error.message}. The location may be too remote, outside the coverage area, or the location is not in the United States.`;
+                } else if (error.message.includes('Weather grid lookup failed')) {
+                    errorMessage = `${error.message}. Try a location within the United States.`;
+                } else if (error.message.includes('Stations fetch failed')) {
+                    errorMessage = `${error.message}. Please try again or use a different location.`;
+                } else if (error.message.includes('Observations fetch failed')) {
+                    errorMessage = `${error.message}. Please try again later.`;
+                } else if (error.message.includes('Geocoding failed')) {
+                    errorMessage = `${error.message}. Please check your internet connection and try again.`;
+                } else if (error.message.includes('No weather data available')) {
+                    if (error.message.includes('Temperature data missing')) {
+                        errorMessage = `${error.message}. Please try again later.`;
+                    } else {
+                        errorMessage = `${error.message}.`;
+                    }
+                } else {
+                    errorMessage += error.message || 'Please try again.';
+                }                
+                showError(errorMessage);
                 console.error('Error:', error);
             } finally {
                 document.getElementById('loading').style.display = 'none';
@@ -175,26 +208,33 @@
         async function geocodeLocation(location) {
             const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(location)}&limit=1`;
             
-            const response = await fetch(url, {
-                headers: {
-                    'User-Agent': 'WeatherWebsite/1.0'
+            try {
+                const response = await fetch(url, {
+                    headers: {
+                        'User-Agent': 'WeatherWebsite/1.0'
+                    }
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`Geocoding failed: HTTP ${response.status}`);
                 }
-            });
-            
-            if (!response.ok) {
-                throw new Error('Geocoding failed');
+                
+                const data = await response.json();
+                
+                if (!data || data.length === 0) {
+                    throw new Error('Location not found');
+                }
+                
+                return {
+                    lat: parseFloat(data[0].lat),
+                    lon: parseFloat(data[0].lon)
+                };
+            } catch (error) {
+                if (error.message.includes('Location not found')) {
+                    throw error;
+                }
+                throw new Error(`Geocoding failed: ${error.message}`);
             }
-            
-            const data = await response.json();
-            
-            if (data.length === 0) {
-                throw new Error('Location not found');
-            }
-            
-            return {
-                lat: parseFloat(data[0].lat),
-                lon: parseFloat(data[0].lon)
-            };
         }
         
         async function getForecastUrl(coordinates) {
@@ -207,10 +247,18 @@
             });
             
             if (!response.ok) {
-                throw new Error('Weather grid lookup failed');
+                if (response.status === 404) {
+                    throw new Error('Weather grid lookup failed: Location outside supported area');
+                }
+                throw new Error(`Weather grid lookup failed: HTTP ${response.status}`);
             }
             
             const data = await response.json();
+            
+            if (!data.properties || !data.properties.observationStations) {
+                throw new Error('Weather grid lookup failed: No observation stations available');
+            }
+            
             return data.properties.observationStations;
         }
         
@@ -223,13 +271,13 @@
             });
             
             if (!stationsResponse.ok) {
-                throw new Error('Stations fetch failed');
+                throw new Error(`Stations fetch failed: HTTP ${stationsResponse.status}`);
             }
             
             const stationsData = await stationsResponse.json();
             
             // Get the first (closest) station
-            if (stationsData.features.length === 0) {
+            if (!stationsData.features || stationsData.features.length === 0) {
                 throw new Error('No observation stations found');
             }
             
@@ -244,31 +292,79 @@
             });
             
             if (!obsResponse.ok) {
-                throw new Error('Observations fetch failed');
+                if (obsResponse.status === 404) {
+                    throw new Error('Observations fetch failed: No recent observations available');
+                }
+                throw new Error(`Observations fetch failed: HTTP ${obsResponse.status}`);
             }
             
-            return await obsResponse.json();
+            const obsData = await obsResponse.json();
+            
+            // Check if we have the required data
+            if (!obsData.properties) {
+                throw new Error('No weather data available');
+            }
+            
+            return obsData;
         }
         
         function displayWeather(data) {
             // Extract temperature from observation data
-            const temp = data.properties.temperature.value;
-            const tempUnit = data.properties.temperature.unitCode.replace('wmoUnit:deg', '');
-            
-            // Display temperature (convert from Celsius if needed)
-            if (tempUnit === 'C') {
-                const tempF = Math.round(temp * 9/5 + 32);
-                document.getElementById('temperature').textContent = `${tempF}°F`;
-            } else {
-                document.getElementById('temperature').textContent = `${Math.round(temp)}°F`;
+            if (!data.properties || !data.properties.temperature || data.properties.temperature.value === null || data.properties.temperature.value === undefined) {
+                throw new Error('No weather data available: Temperature data missing');
             }
             
+            const temp = data.properties.temperature.value;
+            const tempUnit = data.properties.temperature.unitCode ? data.properties.temperature.unitCode.replace('wmoUnit:deg', '') : 'C';
+            
+            // Convert to Fahrenheit for display and calculations
+            let tempF;
+            if (tempUnit === 'C') {
+                tempF = Math.round(temp * 9/5 + 32);
+            } else {
+                tempF = Math.round(temp);
+            }
+            
+            // Display temperature
+            document.getElementById('temperature').textContent = `${tempF}°F`;
+            
             // Display humidity
-            const humidity = data.properties.relativeHumidity.value;
+            const humidity = data.properties.relativeHumidity ? data.properties.relativeHumidity.value : null;
             if (humidity !== null && humidity !== undefined) {
                 document.getElementById('humidity').textContent = `${Math.round(humidity)}%`;
             } else {
-                document.getElementById('humidity').textContent = 'N/A';
+                document.getElementById('humidity').textContent = 'N/A (not available for this location)';
+            }
+            
+            // Display face based on conditions
+            // Temperature between 45F and 90F, and humidity below 40% OR above 80%
+            if (humidity !== null && humidity !== undefined) {
+                const tempInRange = tempF >= 45 && tempF <= 90;
+                const humidityCondition = humidity < 40 || humidity > 80;
+                
+                // Check if within 10 units of cutoff
+                const tempNearLowerCutoff = tempF >= 35 && tempF < 45;
+                const tempNearUpperCutoff = tempF > 90 && tempF <= 100;
+                // Near 40%: between 30-50% but not in the good range (<40%)
+                const humidityNear40 = (humidity >= 30 && humidity < 40) || (humidity > 40 && humidity <= 50);
+                // Near 80%: between 70-90% but not in the good range (>80%)
+                const humidityNear80 = (humidity >= 70 && humidity <= 80) || (humidity > 80 && humidity <= 90);
+                
+                // Perfect conditions: both temp and humidity are in ideal ranges
+                if (tempInRange && humidityCondition) {
+                    document.getElementById('smiley').textContent = '😊';
+                }
+                // Within 10 units of cutoff: either temp or humidity is close but not quite ideal
+                else if ((tempNearLowerCutoff || tempNearUpperCutoff) || 
+                         (humidityNear40 || humidityNear80)) {
+                    document.getElementById('smiley').textContent = '😐';
+                }
+                // Outside range: conditions are not met and not near cutoff
+                else {
+                    document.getElementById('smiley').textContent = '☹️';
+                }
+            } else {
+                document.getElementById('smiley').textContent = '';
             }
             
             // Show results
@@ -290,4 +386,5 @@
     </script>
 </body>
 </html>
+
 
