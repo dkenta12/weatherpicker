@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Picking Website</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: white;
+            font-family: Arial, sans-serif;
+        }
+        
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        
+        header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        
+        h1 {
+            font-size: 2.5em;
+            margin: 0;
+        }
+        
+        .widget {
+            border: 2px solid #333;
+            background-color: #90EE90;
+            padding: 30px;
+            border-radius: 10px;
+        }
+        
+        .widget h2 {
+            margin-top: 0;
+            font-size: 1.5em;
+        }
+        
+        .input-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+        }
+        
+        input[type="text"] {
+            flex: 1;
+            padding: 10px;
+            font-size: 1em;
+            border: 1px solid #333;
+            border-radius: 5px;
+        }
+        
+        button {
+            padding: 10px 20px;
+            font-size: 1em;
+            background-color: #333;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        
+        button:hover {
+            background-color: #555;
+        }
+        
+        .results {
+            margin-top: 20px;
+            display: none;
+        }
+        
+        .results.show {
+            display: block;
+        }
+        
+        .result-item {
+            background-color: white;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+            border: 1px solid #333;
+        }
+        
+        .result-label {
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+        
+        .error {
+            color: red;
+            margin-top: 15px;
+            padding: 10px;
+            background-color: #ffcccc;
+            border-radius: 5px;
+            display: none;
+        }
+        
+        .error.show {
+            display: block;
+        }
+        
+        .loading {
+            text-align: center;
+            margin-top: 15px;
+            font-style: italic;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Picking Website</h1>
+        </header>
+        
+        <div class="widget">
+            <h2>Enter your location</h2>
+            <div class="input-group">
+                <input type="text" id="locationInput" placeholder="City or Zip Code">
+                <button onclick="getWeather()">Submit</button>
+            </div>
+            <div class="loading" id="loading" style="display:none;">Loading weather data...</div>
+            <div class="error" id="error"></div>
+            <div class="results" id="results">
+                <div class="result-item">
+                    <div class="result-label">Temperature:</div>
+                    <div id="temperature"></div>
+                </div>
+                <div class="result-item">
+                    <div class="result-label">Humidity:</div>
+                    <div id="humidity"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        async function getWeather() {
+            const location = document.getElementById('locationInput').value.trim();
+            
+            if (!location) {
+                showError('Please enter a city or zip code');
+                return;
+            }
+            
+            // Hide previous results and errors
+            document.getElementById('results').classList.remove('show');
+            document.getElementById('error').classList.remove('show');
+            document.getElementById('loading').style.display = 'block';
+            
+            try {
+                // Step 1: Geocode the location to get coordinates
+                const coordinates = await geocodeLocation(location);
+                
+                // Step 2: Get the observation stations URL from NWS
+                const stationsUrl = await getForecastUrl(coordinates);
+                
+                // Step 3: Get the current observations from nearest station
+                const observationsData = await getObservations(stationsUrl);
+                
+                // Step 4: Display the temperature and humidity
+                displayWeather(observationsData);
+                
+            } catch (error) {
+                showError('Unable to fetch weather data. Please try again.');
+                console.error('Error:', error);
+            } finally {
+                document.getElementById('loading').style.display = 'none';
+            }
+        }
+        
+        async function geocodeLocation(location) {
+            const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(location)}&limit=1`;
+            
+            const response = await fetch(url, {
+                headers: {
+                    'User-Agent': 'WeatherWebsite/1.0'
+                }
+            });
+            
+            if (!response.ok) {
+                throw new Error('Geocoding failed');
+            }
+            
+            const data = await response.json();
+            
+            if (data.length === 0) {
+                throw new Error('Location not found');
+            }
+            
+            return {
+                lat: parseFloat(data[0].lat),
+                lon: parseFloat(data[0].lon)
+            };
+        }
+        
+        async function getForecastUrl(coordinates) {
+            const url = `https://api.weather.gov/points/${coordinates.lat},${coordinates.lon}`;
+            
+            const response = await fetch(url, {
+                headers: {
+                    'User-Agent': 'WeatherWebsite/1.0 (contact@weatherwebsite.com)'
+                }
+            });
+            
+            if (!response.ok) {
+                throw new Error('Weather grid lookup failed');
+            }
+            
+            const data = await response.json();
+            return data.properties.observationStations;
+        }
+        
+        async function getObservations(stationsUrl) {
+            // Get list of observation stations
+            const stationsResponse = await fetch(stationsUrl, {
+                headers: {
+                    'User-Agent': 'WeatherWebsite/1.0 (contact@weatherwebsite.com)'
+                }
+            });
+            
+            if (!stationsResponse.ok) {
+                throw new Error('Stations fetch failed');
+            }
+            
+            const stationsData = await stationsResponse.json();
+            
+            // Get the first (closest) station
+            if (stationsData.features.length === 0) {
+                throw new Error('No observation stations found');
+            }
+            
+            const stationUrl = stationsData.features[0].id;
+            
+            // Get latest observations from the station
+            const obsUrl = `${stationUrl}/observations/latest`;
+            const obsResponse = await fetch(obsUrl, {
+                headers: {
+                    'User-Agent': 'WeatherWebsite/1.0 (contact@weatherwebsite.com)'
+                }
+            });
+            
+            if (!obsResponse.ok) {
+                throw new Error('Observations fetch failed');
+            }
+            
+            return await obsResponse.json();
+        }
+        
+        function displayWeather(data) {
+            // Extract temperature from observation data
+            const temp = data.properties.temperature.value;
+            const tempUnit = data.properties.temperature.unitCode.replace('wmoUnit:deg', '');
+            
+            // Display temperature (convert from Celsius if needed)
+            if (tempUnit === 'C') {
+                const tempF = Math.round(temp * 9/5 + 32);
+                document.getElementById('temperature').textContent = `${tempF}°F`;
+            } else {
+                document.getElementById('temperature').textContent = `${Math.round(temp)}°F`;
+            }
+            
+            // Display humidity
+            const humidity = data.properties.relativeHumidity.value;
+            if (humidity !== null && humidity !== undefined) {
+                document.getElementById('humidity').textContent = `${Math.round(humidity)}%`;
+            } else {
+                document.getElementById('humidity').textContent = 'N/A';
+            }
+            
+            // Show results
+            document.getElementById('results').classList.add('show');
+        }
+        
+        function showError(message) {
+            const errorDiv = document.getElementById('error');
+            errorDiv.textContent = message;
+            errorDiv.classList.add('show');
+        }
+        
+        // Allow Enter key to submit
+        document.getElementById('locationInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                getWeather();
+            }
+        });
+    </script>
+</body>
+</html>
+
